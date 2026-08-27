@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Katze & Wollknäuel – 50 Level + Hase</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#8fd5ff;font-family:system-ui,sans-serif;touch-action:none}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:10px;left:10px;right:10px;display:none;justify-content:space-between;align-items:center;z-index:2;color:#fff;font-weight:900;font-size:18px;text-shadow:0 2px 4px #345;gap:10px}
+#hud .hud-right{display:flex;align-items:center;gap:10px}
+#menuBtn{border:0;border-radius:12px;padding:8px 12px;font-size:15px;font-weight:900;background:#ffffffe8;color:#17324a;box-shadow:0 3px 10px #0003;cursor:pointer}
+#hint{position:fixed;bottom:88px;left:0;right:0;text-align:center;color:#fff;font-weight:800;text-shadow:0 2px 4px #345;z-index:2;display:none}
+#controls{position:fixed;bottom:15px;left:0;right:0;display:none;justify-content:center;gap:16px;z-index:3}
+.btn{width:78px;height:62px;border:0;border-radius:18px;background:#ffffffe8;font-size:29px;font-weight:900;box-shadow:0 5px 14px #0003}
+#overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#0005;z-index:5}
+.card{background:#17283b;color:#fff;border-radius:22px;padding:26px;text-align:center;max-width:90vw;box-shadow:0 15px 40px #0006}
+.card h1{margin:0 0 10px;font-size:29px}.card p{margin:8px 0 16px}.card button{border:0;border-radius:14px;padding:12px 22px;font-size:19px;font-weight:900;background:#ffd85a;cursor:pointer}
+#menu{position:fixed;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:18px;background:linear-gradient(180deg,#6ec3f5 0%,#b8e6ff 55%,#dff4ff 100%)}
+#menu.hidden{display:none}
+.menu-card{width:min(560px,96vw);max-height:min(92vh,760px);background:#17283b;color:#fff;border-radius:24px;padding:22px 18px 18px;box-shadow:0 18px 50px #0005;display:flex;flex-direction:column;gap:14px}
+.menu-card h1{margin:0;font-size:clamp(26px,6vw,34px);text-align:center}
+.menu-card .sub{margin:0;text-align:center;opacity:.85;font-weight:700;font-size:15px}
+.menu-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.menu-actions button{border:0;border-radius:14px;padding:12px 18px;font-size:17px;font-weight:900;cursor:pointer}
+.play-btn{background:#ffd85a;color:#17324a}
+.levels-label{margin:2px 0 0;font-weight:800;font-size:14px;opacity:.9}
+.level-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;overflow:auto;padding:2px;max-height:min(48vh,380px)}
+.lvl{border:0;border-radius:12px;height:46px;font-weight:900;font-size:16px;cursor:pointer;background:#2c425c;color:#fff}
+.lvl.open{background:#3d8f5a}
+.lvl.current{outline:2px solid #ffd85a;outline-offset:1px}
+.lvl.locked{opacity:.38;cursor:not-allowed;background:#243447}
+.lvl:not(.locked):active{transform:scale(.96)}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <span id="lv">Level 1 / 50</span>
+  <div class="hud-right">
+    <span id="count">🧶 0 / 3</span>
+    <button id="menuBtn" type="button">☰ Menü</button>
+  </div>
+</div>
+<div id="hint">← → bewegen · ⬆ springen</div>
+<div id="controls"><button class="btn" id="left">◀</button><button class="btn" id="jump">⬆</button><button class="btn" id="right">▶</button></div>
+<div id="overlay"><div class="card"><h1 id="title"></h1><p id="text"></p><button id="action"></button></div></div>
+<div id="menu">
+  <div class="menu-card">
+    <h1>🐱 Katze & Wollknäuel</h1>
+    <p class="sub">Sammle 3 Wollknäuel und erreiche die Flagge</p>
+    <div class="menu-actions">
+      <button class="play-btn" id="continueBtn" type="button">Weiterspielen</button>
+    </div>
+    <p class="levels-label">Freigeschaltete Level nochmal spielen:</p>
+    <div class="level-grid" id="levelGrid"></div>
+  </div>
+</div>
+<script>
+"use strict";
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+let W=innerWidth,H=innerHeight,dpr=devicePixelRatio||1;
+function resize(){W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener("resize",resize);resize();
+
+const SAVE_KEY="katze_woll_progress";
+function loadProgress(){
+  try{
+    const raw=localStorage.getItem(SAVE_KEY);
+    if(!raw)return{unlocked:1,rabbitMode:false,rabbitUnlocked:1};
+    const data=JSON.parse(raw);
+    return{
+      unlocked:Math.max(1,Math.min(50,data.unlocked|0||1)),
+      rabbitMode:!!data.rabbitMode,
+      rabbitUnlocked:Math.max(1,Math.min(50,data.rabbitUnlocked|0||1))
+    };
+  }catch{return{unlocked:1,rabbitMode:false,rabbitUnlocked:1}}
+}
+function saveProgress(){
+  localStorage.setItem(SAVE_KEY,JSON.stringify({
+    unlocked:unlockedMax,
+    rabbitMode,
+    rabbitUnlocked:rabbitUnlockedMax
+  }));
+}
+
+const input={left:false,right:false};
+const cat={x:0,y:0,w:44,h:38,vx:0,vy:0,onGround:false,facing:1};
+let level=1,yarn=0,camera=0,cameraY=0,dead=false,paused=false,gameWon=false,inMenu=true;
+let platforms=[],balls=[],spikes=[],worldWidth=0;
+const _prog=loadProgress();
+let unlockedMax=_prog.unlocked;
+let rabbitMode=_prog.rabbitMode;
+let rabbitUnlockedMax=_prog.rabbitUnlocked;
+
+function rng(seed){const x=Math.sin(seed*12.9898)*43758.5453;return x-Math.floor(x)}
+function groundTop(p){return H-105-p.y-p.h}
+
+function setGameUI(show){
+  document.getElementById("hud").style.display=show?"flex":"none";
+  document.getElementById("hint").style.display=show?"block":"none";
+  document.getElementById("controls").style.display=show?"flex":"none";
+}
+
+function currentUnlock(){return rabbitMode?rabbitUnlockedMax:unlockedMax}
+
+function showMenu(){
+  inMenu=true;paused=true;dead=false;gameWon=false;
+  hideOverlay();
+  input.left=input.right=false;
+  setGameUI(false);
+  document.getElementById("menu").classList.remove("hidden");
+  document.querySelector(".menu-card h1").textContent=rabbitMode
+    ?"🐰 Hase & Wollknäuel"
+    :"🐱 Katze & Wollknäuel";
+  document.querySelector(".menu-card .sub").textContent=rabbitMode
+    ?"Hasen-Modus: alle Level nochmal – viel schwieriger!"
+    :"Sammle 3 Wollknäuel und erreiche die Flagge";
+  renderLevelGrid();
+  const btn=document.getElementById("continueBtn");
+  const u=currentUnlock();
+  btn.textContent=u>1?`Weiterspielen (Level ${Math.min(u,50)})`:"Spielen";
+}
+
+function hideMenu(){
+  inMenu=false;
+  document.getElementById("menu").classList.add("hidden");
+  setGameUI(true);
+}
+
+function renderLevelGrid(){
+  const grid=document.getElementById("levelGrid");
+  grid.innerHTML="";
+  const unlock=currentUnlock();
+  for(let i=1;i<=50;i++){
+    const b=document.createElement("button");
+    b.type="button";
+    b.className="lvl";
+    b.textContent=i;
+    const open=i<=unlock;
+    if(open){
+      b.classList.add("open");
+      if(i===level&&!inMenu)b.classList.add("current");
+      b.addEventListener("click",()=>startLevel(i));
+    }else{
+      b.classList.add("locked");
+      b.title="Noch nicht freigeschaltet";
+      b.disabled=true;
+    }
+    grid.appendChild(b);
+  }
+}
+
+function unlockThrough(n){
+  if(rabbitMode){
+    const next=Math.min(50,Math.max(rabbitUnlockedMax,n));
+    if(next!==rabbitUnlockedMax){
+      rabbitUnlockedMax=next;
+      saveProgress();
+    }
+  }else{
+    const next=Math.min(50,Math.max(unlockedMax,n));
+    if(next!==unlockedMax){
+      unlockedMax=next;
+      saveProgress();
+    }
+  }
+}
+
+function startLevel(n){
+  hideMenu();
+  hideOverlay();
+  makeLevel(n);
+  paused=false;dead=false;gameWon=false;
+}
+
+/** Mega-Sprung: erst Treppe nach oben, dann großer Sprung nach unten. */
+function appendMegaJump(x,y,n){
+  const startIdx=platforms.length;
+  // 1) Aufstieg links→rechts nach oben
+  const upSteps=6;
+  for(let i=0;i<upSteps;i++){
+    const w=i===0?150:105+Math.floor(rng(n*1200+i)*18);
+    if(i>0){
+      x+=60+Math.floor(rng(n*1210+i)*12);
+      y+=76+Math.floor(rng(n*1220+i)*10);
+    }
+    platforms.push({x,y,w,h:24,mega:true});
+    x+=w;
+  }
+  // Gipfel-Plattform zum Anlauf
+  x+=55;
+  y+=70;
+  const peakW=180;
+  platforms.push({x,y,w:peakW,h:24,mega:true});
+  const peakIdx=platforms.length-1;
+  x+=peakW;
+
+  // 2) Großer Sprung nach unten: weite Lücke + tiefe Landung
+  const dropGap=250+Math.floor(rng(n*1300)*40);
+  x+=dropGap;
+  const landY=Math.max(-40,y-380-Math.floor(rng(n*1310)*40));
+  const landW=220;
+  platforms.push({x,y:landY,w:landW,h:24,mega:true});
+  x+=landW;
+
+  return {x,y:landY,startIdx,endIdx:peakIdx,landIdx:platforms.length-1};
+}
+
+function makeLevel(n){
+  level=n;yarn=0;dead=false;paused=false;
+  platforms=[];balls=[];spikes=[];
+  let x=0,y=0;
+  // Hasen-Modus: andere Seeds → andere Layouts
+  const s=rabbitMode?n+777:n;
+  const megaLevel=n%5===0;
+  let megaInfo=null;
+
+  // Level 1 bleibt bewusst leicht – außer im Hasen-Modus.
+  if(n===1&&!rabbitMode){
+    const count=14;
+    for(let i=0;i<count;i++){
+      const w=260+Math.floor(rng(s*101+i)*65);
+      if(i>0){
+        x+=45+Math.floor(rng(s*202+i)*20);
+        y=Math.max(-25,Math.min(35,y+Math.floor((rng(s*303+i)-.5)*50)));
+      }
+      platforms.push({x,y,w,h:24});
+      x+=w;
+    }
+    platforms.push({x:x+50,y:0,w:340,h:24});
+    worldWidth=platforms.at(-1).x+platforms.at(-1).w;
+    const ids=[Math.floor(count*.22),Math.floor(count*.52),Math.floor(count*.79)];
+    for(let j=0;j<3;j++){
+      const p=platforms[ids[j]];
+      balls.push({x:p.x+p.w*(j===1?.55:.5),y:p.y+24,taken:false});
+    }
+    for(let i=0;i<2;i++){
+      const idx=2+Math.floor(rng(s*404+i)*(count-3));
+      const p=platforms[idx];
+      if(p.w<245)continue;
+      spikes.push({x:p.x+90+rng(s*505+i)*(p.w-160),y:p.y+24,w:32,h:32});
+    }
+  }else{
+    // Ab Level 2 (bzw. Hasen-Modus ab 1): steigende Schwierigkeit.
+    // Hasen-Modus startet schon hart und wird noch kniffliger.
+    const base=rabbitMode
+      ?Math.min(1,0.52+Math.pow((n-1)/49,0.78)*0.55)
+      :Math.pow((n-2)/48,0.85);
+    const d=base;
+    const count=15+Math.floor(n/5)+Math.floor(d*6)+(rabbitMode?4:0);
+    let megaInserted=false;
+    for(let i=0;i<count;i++){
+      // Schmalere Plattformen; Hasen-Modus oft nur Trittsteine.
+      const minW=Math.max(rabbitMode?72:95,210-Math.floor(d*(rabbitMode?145:115)));
+      const maxW=minW+Math.floor(55+rng(s*101+i)*(70-d*(rabbitMode?45:35)));
+      const w=Math.floor(minW+rng(s*111+i)*(maxW-minW));
+      if(i>0){
+        // Größere Lücken – Hasen-Modus noch weiter.
+        const gapMin=50+Math.floor(d*(rabbitMode?58:40));
+        const gapSpan=22+Math.floor(d*(rabbitMode?38:28));
+        const gap=gapMin+Math.floor(rng(s*202+i)*gapSpan);
+        x+=gap;
+        const hRange=40+Math.floor(d*(rabbitMode?95:70));
+        let dy=Math.floor((rng(s*303+i)-.5)*hRange);
+        if(rng(s*333+i)>(rabbitMode?0.58:0.72))dy=Math.floor((rng(s*344+i)>.5?1:-1)*(28+d*(rabbitMode?52:40)));
+        y=Math.max(-55-d*(rabbitMode?40:25),Math.min(70+d*(rabbitMode?30:20),y+dy));
+      }
+      platforms.push({x,y,w,h:24});
+      x+=w;
+
+      if(megaLevel&&!megaInserted&&i===Math.floor(count*.32)){
+        x+=55;
+        megaInfo=appendMegaJump(x,y,s);
+        x=megaInfo.x;
+        y=megaInfo.y;
+        megaInserted=true;
+      }
+    }
+    platforms.push({x:x+40+Math.floor(d*40),y:0,w:rabbitMode?240:300,h:24});
+    worldWidth=platforms.at(-1).x+platforms.at(-1).w;
+
+    const ids=[
+      Math.floor(count*(.18+d*.04)),
+      Math.floor(count*(.48+d*.05)),
+      Math.floor(count*(.75+d*.06))
+    ];
+    for(let j=0;j<3;j++){
+      const p=platforms[Math.min(ids[j],count-1)];
+      const edge=0.18+rng(s*606+j)*0.2;
+      const side=rng(s*707+j)>.5?edge:1-edge;
+      balls.push({x:p.x+p.w*side,y:p.y+24+(rng(s*808+j)>(rabbitMode?.4:.55)?18:0),taken:false});
+    }
+    if(n===2&&!rabbitMode){
+      const idx=Math.min(ids[1]+1,count-1);
+      const p=platforms[idx];
+      balls[1].x=p.x+p.w*.5;
+      balls[1].y=p.y+24;
+    }
+    if(megaInfo){
+      const before=platforms[Math.max(0,megaInfo.startIdx-1)];
+      const peak=platforms[megaInfo.endIdx];
+      const land=platforms[megaInfo.landIdx];
+      balls=[
+        {x:before.x+before.w*.5,y:before.y+24,taken:false},
+        {x:peak.x+peak.w*.55,y:peak.y+24,taken:false},
+        {x:land.x+land.w*.4,y:land.y+24,taken:false}
+      ];
+    }
+
+    const obstacleCount=Math.min(rabbitMode?26:18,3+Math.floor(n/4)+Math.floor(d*(rabbitMode?12:8))+(rabbitMode?5:0));
+    for(let i=0;i<obstacleCount;i++){
+      const idx=1+Math.floor(rng(s*404+i)*(count-2));
+      const p=platforms[idx];
+      if(p.w<(rabbitMode?95:110)||p.mega)continue;
+      const margin=Math.max(rabbitMode?18:28,70-d*(rabbitMode?42:35));
+      const sx=p.x+margin+rng(s*505+i)*Math.max(20,p.w-margin*2);
+      const h=28+Math.floor(d*(rabbitMode?14:10));
+      const tooClose=balls.some(b=>Math.abs((sx+14)-b.x)<90&&Math.abs((p.y+24)-b.y)<50);
+      if(tooClose)continue;
+      spikes.push({x:sx,y:p.y+24,w:28+Math.floor(d*8),h});
+      if(d>(rabbitMode?0.15:0.25)&&rng(s*909+i)>(rabbitMode?0.4:0.55)&&p.w>160){
+        const sx2=sx+26+rng(s*910+i)*18;
+        if(!balls.some(b=>Math.abs((sx2+13)-b.x)<90&&Math.abs((p.y+24)-b.y)<50))
+          spikes.push({x:sx2,y:p.y+24,w:26,h:h+2});
+      }
+      // Hasen-Modus: manchmal drittes Spike / dichtere Cluster
+      if(rabbitMode&&d>0.35&&rng(s*911+i)>0.62&&p.w>180){
+        const sx3=sx-24-rng(s*912+i)*14;
+        if(sx3>p.x+margin&&!balls.some(b=>Math.abs((sx3+13)-b.x)<90&&Math.abs((p.y+24)-b.y)<50))
+          spikes.push({x:sx3,y:p.y+24,w:24,h:h+1});
+      }
+    }
+    spikes=spikes.filter(s=>!balls.some(b=>Math.abs(s.x+s.w/2-b.x)<95&&Math.abs(s.y-b.y)<50));
+    // Level 27: erste (linkeste) Spitze entfernen – zu früh im Level.
+    if(n===27&&!rabbitMode&&spikes.length){
+      spikes.sort((a,b)=>a.x-b.x);
+      spikes.shift();
+    }
+  }
+
+  cat.x=platforms[0].x+70;
+  cat.y=groundTop(platforms[0])-cat.h;
+  cat.vx=cat.vy=0;cat.onGround=true;cat.facing=1;
+  camera=0;cameraY=0;
+  document.getElementById("hint").textContent=megaLevel
+    ?"Mega-Sprung! Hoch → großer Sprung nach unten · ← → · ⬆"
+    :"← → bewegen · ⬆ springen";
+  updateHud();
+}
+function updateHud(){
+  const who=rabbitMode?"🐰":"🐱";
+  document.getElementById("lv").textContent=`${who} Level ${level} / 50`;
+  document.getElementById("count").textContent=`🧶 ${yarn} / 3`;
+}
+function boxHit(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function jump(){if(!inMenu&&!paused&&!dead&&!gameWon&&cat.onGround){cat.vy=-690;cat.onGround=false}}
+
+function restart(){
+  hideOverlay();makeLevel(level);
+}
+
+function update(dt){
+  if(inMenu||paused||dead||gameWon)return;
+
+  const speed=330;
+  cat.vx=(input.right?speed:0)-(input.left?speed:0);
+  if(cat.vx>0)cat.facing=1;else if(cat.vx<0)cat.facing=-1;
+  const oldY=cat.y, oldBottom=oldY+cat.h;
+  cat.vy+=1750*dt;
+  cat.x+=cat.vx*dt;
+  cat.y+=cat.vy*dt;
+  cat.onGround=false;
+
+  // Plattform-Landung nur beim Fallen und nur von oben.
+  if(cat.vy>=0){
+    for(const p of platforms){
+      const top=groundTop(p);
+      if(cat.x+cat.w>p.x && cat.x<p.x+p.w &&
+         oldBottom<=top+7 && cat.y+cat.h>=top){
+        cat.y=top-cat.h;cat.vy=0;cat.onGround=true;break;
+      }
+    }
+  }
+  if(cat.x<0)cat.x=0;
+
+  // Fall in eine Lücke.
+  if(cat.y>H+80){lose("🕳️ In die Lücke gefallen!");return}
+
+  // Hindernisse.
+  for(const s of spikes){
+    const sy=H-105-s.y-s.h;
+    const b={x:s.x,y:sy,w:s.w,h:s.h};
+    if(boxHit(cat,b)){lose("🚧 Hindernis getroffen!");return}
+  }
+
+  // Wollknäuel.
+  for(const b of balls){
+    if(!b.taken){
+      const by=H-105-b.y-14;
+      if(Math.hypot(cat.x+cat.w/2-b.x,cat.y+cat.h/2-by)<42){
+        b.taken=true;yarn++;updateHud();
+      }
+    }
+  }
+
+  // Ziel erst mit allen 3 Wollknäueln.
+  if(yarn===3 && cat.x+cat.w>worldWidth-145){
+    unlockThrough(level+1);
+    if(level>=50){
+      if(!rabbitMode){
+        rabbitMode=true;
+        rabbitUnlockedMax=Math.max(rabbitUnlockedMax,1);
+        saveProgress();
+        gameWon=true;
+        showOverlay(
+          "🐰 Du bist ein Hase!",
+          "Alle 50 Level geschafft! Jetzt als Hase nochmal – aber viel schwieriger!",
+          "Hasen-Modus starten",
+          ()=>{gameWon=false;hideOverlay();startLevel(1)}
+        );
+      }else{
+        gameWon=true;
+        showOverlay(
+          "🏆 Super-Hase!",
+          "Du hast alle Level als Katze und als Hase geschafft!",
+          "Zum Menü",
+          ()=>{gameWon=false;showMenu()}
+        );
+      }
+    }else{
+      paused=true;
+      showOverlay("🎉 Level geschafft!",`Level ${level} geschafft! Weiter zu Level ${level+1}?`,"Nächstes Level",()=>{hideOverlay();startLevel(level+1)});
+    }
+  }
+
+  camera=Math.max(0,Math.min(Math.max(0,worldWidth-W),cat.x-W*.35));
+  const targetCamY=Math.max(0,H*.42-cat.y);
+  cameraY+=(targetCamY-cameraY)*Math.min(1,10*dt);
+}
+function lose(reason){
+  dead=true;
+  showOverlay(rabbitMode?"🐰 Oh nein!":"🐱 Oh nein!",reason,"Level neu starten",restart);
+}
+
+function drawCarrot(x,y,scale,tilt){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(tilt||0);
+  ctx.scale(scale||1,scale||1);
+  // Blattgrün
+  ctx.strokeStyle="#3d8f3a";ctx.lineWidth=2.2;ctx.lineCap="round";
+  ctx.beginPath();ctx.moveTo(0,-2);ctx.quadraticCurveTo(-6,-14,-10,-18);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,-2);ctx.quadraticCurveTo(0,-16,2,-22);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,-2);ctx.quadraticCurveTo(6,-14,10,-17);ctx.stroke();
+  // Möhrenkörper
+  const car=ctx.createLinearGradient(-4,0,6,18);
+  car.addColorStop(0,"#ff9a3c");car.addColorStop(1,"#e85a18");
+  ctx.fillStyle=car;
+  ctx.beginPath();ctx.moveTo(-5,0);ctx.quadraticCurveTo(-7,10,0,22);ctx.quadraticCurveTo(7,10,5,0);ctx.closePath();ctx.fill();
+  ctx.strokeStyle="#d44a12";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(-2,4);ctx.lineTo(-1,12);ctx.moveTo(2,5);ctx.lineTo(1,14);ctx.stroke();
+  ctx.restore();
+}
+
+function drawCarrotFieldGround(scrollX,fromX,toX){
+  // Erde / Feld
+  ctx.fillStyle="#6aa84f";ctx.beginPath();ctx.moveTo(fromX,H-105);
+  for(let x=fromX;x<toX;x+=180)ctx.quadraticCurveTo(x+90,H-195,x+180,H-105);
+  ctx.lineTo(toX,H);ctx.lineTo(fromX,H);ctx.fill();
+  // dunklere Furchen
+  ctx.fillStyle="#5a8f42";ctx.beginPath();ctx.moveTo(fromX,H-70);
+  for(let x=fromX;x<toX;x+=220)ctx.quadraticCurveTo(x+110,H-95,x+220,H-70);
+  ctx.lineTo(toX,H);ctx.lineTo(fromX,H);ctx.fill();
+  // Möhren im Feld (parallax)
+  const start=Math.floor((scrollX-40)/55)*55;
+  for(let x=start;x<scrollX+W+80;x+=55){
+    const row=((Math.floor(x/55)%3)+3)%3;
+    const gy=H-88-row*14-(Math.sin(x*.04)*6);
+    const sc=.55+.2*(row%2);
+    const tilt=Math.sin(x*.07)*.18;
+    drawCarrot(x+(row*9),gy,sc,tilt);
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  if(rabbitMode){
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,"#f7c97a");g.addColorStop(.45,"#ffe2a8");g.addColorStop(1,"#c8e89a");
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    // warme „Wolken“ / Dunst
+    ctx.fillStyle="#fff6";
+    for(let i=0;i<6;i++){
+      const x=(i*380-(inMenu?0:camera)*.1)%(W+200)-100, y=50+(i%3)*55;
+      ctx.beginPath();ctx.arc(x,y,26,0,7);ctx.arc(x+32,y-10,34,0,7);ctx.arc(x+68,y,24,0,7);ctx.fill();
+    }
+  }else{
+    const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#81ceff");g.addColorStop(1,"#e9f8ff");
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    // Wolken
+    ctx.fillStyle="#fff9";
+    for(let i=0;i<7;i++){
+      const x=(i*350-(inMenu?0:camera)*.12)%(W+180)-90, y=60+(i%4)*48;
+      ctx.beginPath();ctx.arc(x,y,22,0,7);ctx.arc(x+28,y-8,30,0,7);ctx.arc(x+60,y,21,0,7);ctx.fill();
+    }
+  }
+
+  if(inMenu||!platforms.length){
+    if(rabbitMode)drawCarrotFieldGround(0,0,W+500);
+    else{
+      ctx.fillStyle="#8bce68";ctx.beginPath();ctx.moveTo(0,H-105);
+      for(let x=0;x<W+500;x+=180)ctx.quadraticCurveTo(x+90,H-205,x+180,H-105);
+      ctx.lineTo(W+500,H);ctx.lineTo(0,H);ctx.fill();
+    }
+    return;
+  }
+
+  ctx.save();ctx.translate(-camera,cameraY);
+
+  // Hügel / Möhrenfeld
+  if(rabbitMode)drawCarrotFieldGround(camera,camera,camera+W+500);
+  else{
+    ctx.fillStyle="#8bce68";ctx.beginPath();ctx.moveTo(camera,H-105);
+    for(let x=camera;x<camera+W+500;x+=180)ctx.quadraticCurveTo(x+90,H-205,x+180,H-105);
+    ctx.lineTo(camera+W+500,H);ctx.lineTo(camera,H);ctx.fill();
+  }
+
+  // Plattformen
+  for(const p of platforms){
+    const top=groundTop(p);
+    ctx.fillStyle=p.mega?"#9a5a1e":"#79502f";ctx.fillRect(p.x,top,p.w,p.h);
+    ctx.fillStyle=p.mega?"#f0c94a":"#5fbb4c";ctx.fillRect(p.x,top,p.w,7);
+  }
+
+  // Hindernisse
+  for(const s of spikes){
+    const sy=H-105-s.y;
+    ctx.fillStyle="#d65353";
+    for(let x=s.x;x<s.x+s.w;x+=12){
+      ctx.beginPath();ctx.moveTo(x,sy);ctx.lineTo(x+6,sy-s.h);ctx.lineTo(x+12,sy);ctx.fill();
+    }
+  }
+
+  // Wollknäuel – gleiches Symbol wie oben rechts (🧶)
+  for(const b of balls)if(!b.taken){
+    const by=H-105-b.y-14;
+    const bob=Math.sin(performance.now()/420+b.x*.02)*3;
+    ctx.font="34px Apple Color Emoji,Segoe UI Emoji,Noto Color Emoji,sans-serif";
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText("🧶",b.x,by+bob);
+  }
+
+  // Ziel
+  if(yarn===3){
+    const fx=worldWidth-110,fy=H-105-155;
+    ctx.fillStyle="#444";ctx.fillRect(fx,fy,7,155);
+    ctx.fillStyle="#ffd34d";ctx.beginPath();ctx.moveTo(fx+7,fy+5);ctx.lineTo(fx+72,fy+28);ctx.lineTo(fx+7,fy+51);ctx.fill();
+  }
+
+  // Figur
+  if(rabbitMode)drawRabbit();else drawCat();
+  ctx.restore();
+}
+
+function drawCat(){
+  const cx=cat.x+cat.w/2,cy=cat.y+cat.h/2;
+  const run=cat.onGround&&Math.abs(cat.vx)>20;
+  const t=performance.now()/1000;
+  const leg=run?Math.sin(t*14)*4:0;
+  const tilt=cat.onGround?0:Math.min(.18,Math.abs(cat.vy)*.0002)*Math.sign(cat.vy||1);
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.scale(cat.facing,1);
+  ctx.rotate(tilt);
+
+  // Schwanz
+  ctx.strokeStyle="#c47a32";ctx.lineWidth=8;ctx.lineCap="round";
+  ctx.beginPath();
+  ctx.moveTo(-14,4);
+  ctx.bezierCurveTo(-26,0-leg*.4,-36,-12+leg*.2,-24,-20);
+  ctx.stroke();
+  ctx.strokeStyle="#e8a85a";ctx.lineWidth=4;
+  ctx.beginPath();
+  ctx.moveTo(-14,4);
+  ctx.bezierCurveTo(-26,0-leg*.4,-36,-12+leg*.2,-24,-20);
+  ctx.stroke();
+
+  // Hinterbeine
+  ctx.fillStyle="#d4883a";
+  ctx.beginPath();ctx.ellipse(-10,14+leg*.4,5,7,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(-2,14-leg*.4,5,7,0,0,7);ctx.fill();
+
+  // Körper
+  const body=ctx.createRadialGradient(-2,2,2,0,4,20);
+  body.addColorStop(0,"#f6c07a");body.addColorStop(1,"#d4883a");
+  ctx.fillStyle=body;
+  ctx.beginPath();ctx.ellipse(0,6,17,13,0,0,7);ctx.fill();
+
+  // Streifen am Rücken
+  ctx.strokeStyle="#b86a28";ctx.lineWidth=2.2;ctx.lineCap="round";
+  for(const [ox,oy] of [[-6,0],[-1,1],[5,0]]){
+    ctx.beginPath();ctx.moveTo(ox,oy-2);ctx.quadraticCurveTo(ox+2,oy+4,ox,oy+9);ctx.stroke();
+  }
+
+  // Vorderbeine
+  ctx.fillStyle="#e09a4a";
+  ctx.beginPath();ctx.ellipse(8,15-leg*.5,4.5,7.5,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(14,15+leg*.5,4.5,7.5,0,0,7);ctx.fill();
+  // Pfoten
+  ctx.fillStyle="#f0b878";
+  ctx.beginPath();ctx.ellipse(8,20-leg*.5,5,3,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(14,20+leg*.5,5,3,0,0,7);ctx.fill();
+
+  // Kopf
+  const head=ctx.createRadialGradient(10,-8,2,12,-4,14);
+  head.addColorStop(0,"#f8c98a");head.addColorStop(1,"#e09a4a");
+  ctx.fillStyle=head;
+  ctx.beginPath();ctx.ellipse(12,-6,13,12,0,0,7);ctx.fill();
+
+  // Ohren
+  ctx.fillStyle="#d4883a";
+  ctx.beginPath();ctx.moveTo(3,-12);ctx.lineTo(5,-26);ctx.lineTo(12,-14);ctx.fill();
+  ctx.beginPath();ctx.moveTo(12,-14);ctx.lineTo(20,-26);ctx.lineTo(22,-10);ctx.fill();
+  ctx.fillStyle="#f4a8b8";
+  ctx.beginPath();ctx.moveTo(5,-13);ctx.lineTo(7,-22);ctx.lineTo(11,-14);ctx.fill();
+  ctx.beginPath();ctx.moveTo(14,-14);ctx.lineTo(18,-22);ctx.lineTo(20,-12);ctx.fill();
+
+  // Augen
+  ctx.fillStyle="#2a1a0a";
+  ctx.beginPath();ctx.ellipse(8,-7,2.4,3.2,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(17,-7,2.4,3.2,0,0,7);ctx.fill();
+  ctx.fillStyle="#7ecf5a";
+  ctx.beginPath();ctx.ellipse(8,-7,1.6,2.4,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(17,-7,1.6,2.4,0,0,7);ctx.fill();
+  ctx.fillStyle="#1a1208";
+  ctx.beginPath();ctx.ellipse(8.3,-7,0.7,1.8,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(17.3,-7,0.7,1.8,0,0,7);ctx.fill();
+  ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.arc(7.2,-8.2,0.7,0,7);ctx.arc(16.2,-8.2,0.7,0,7);ctx.fill();
+
+  // Nase + Maul
+  ctx.fillStyle="#e87890";
+  ctx.beginPath();ctx.moveTo(12.5,-2);ctx.lineTo(14.5,-2);ctx.lineTo(13.5,0);ctx.fill();
+  ctx.strokeStyle="#5a3a22";ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(13.5,0);ctx.quadraticCurveTo(11.5,2,10,1);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(13.5,0);ctx.quadraticCurveTo(15.5,2,17,1);ctx.stroke();
+
+  // Schnurrhaare
+  ctx.strokeStyle="#5a3a2288";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(6,-1);ctx.lineTo(-4,-3);ctx.moveTo(6,1);ctx.lineTo(-3,2);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(20,-1);ctx.lineTo(30,-3);ctx.moveTo(20,1);ctx.lineTo(29,2);ctx.stroke();
+
+  // Wangenfell
+  ctx.fillStyle="#f6c07a88";
+  ctx.beginPath();ctx.ellipse(6,-2,4,3,0,0,7);ctx.ellipse(20,-2,4,3,0,0,7);ctx.fill();
+
+  ctx.restore();
+}
+
+function drawRabbit(){
+  const cx=cat.x+cat.w/2,cy=cat.y+cat.h/2;
+  const run=cat.onGround&&Math.abs(cat.vx)>20;
+  const t=performance.now()/1000;
+  const hop=run?Math.sin(t*14)*3:0;
+  const tilt=cat.onGround?0:Math.min(.18,Math.abs(cat.vy)*.0002)*Math.sign(cat.vy||1);
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.scale(cat.facing,1);
+  ctx.rotate(tilt);
+
+  // Flauschschwanz
+  ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.arc(-16,6,7,0,7);ctx.fill();
+  ctx.fillStyle="#f2e8dc";
+  ctx.beginPath();ctx.arc(-16,6,4.5,0,7);ctx.fill();
+
+  // Hinterbeine
+  ctx.fillStyle="#e8d4bc";
+  ctx.beginPath();ctx.ellipse(-8,14+hop*.3,6,7,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(0,14-hop*.3,6,7,0,0,7);ctx.fill();
+
+  // Körper
+  const body=ctx.createRadialGradient(-2,2,2,0,4,20);
+  body.addColorStop(0,"#fff8f0");body.addColorStop(1,"#e8d4bc");
+  ctx.fillStyle=body;
+  ctx.beginPath();ctx.ellipse(0,6,16,13,0,0,7);ctx.fill();
+
+  // Bauchfell
+  ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.ellipse(2,8,9,8,0,0,7);ctx.fill();
+
+  // Vorderbeine
+  ctx.fillStyle="#eddcc8";
+  ctx.beginPath();ctx.ellipse(8,15-hop*.4,4.2,7,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(14,15+hop*.4,4.2,7,0,0,7);ctx.fill();
+  ctx.fillStyle="#f7efe4";
+  ctx.beginPath();ctx.ellipse(8,20-hop*.4,4.5,2.8,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(14,20+hop*.4,4.5,2.8,0,0,7);ctx.fill();
+
+  // Kopf
+  const head=ctx.createRadialGradient(10,-8,2,12,-4,14);
+  head.addColorStop(0,"#fffaf4");head.addColorStop(1,"#e8d4bc");
+  ctx.fillStyle=head;
+  ctx.beginPath();ctx.ellipse(12,-5,12,11,0,0,7);ctx.fill();
+
+  // Lange Ohren
+  ctx.fillStyle="#e0c9ad";
+  ctx.beginPath();ctx.ellipse(5,-28,4.5,16,-.18,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(18,-28,4.5,16,.18,0,7);ctx.fill();
+  ctx.fillStyle="#f4a8b8";
+  ctx.beginPath();ctx.ellipse(5,-28,2.2,11,-.18,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(18,-28,2.2,11,.18,0,7);ctx.fill();
+
+  // Augen
+  ctx.fillStyle="#2a1a0a";
+  ctx.beginPath();ctx.ellipse(8,-6,2.2,2.8,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(16,-6,2.2,2.8,0,0,7);ctx.fill();
+  ctx.fillStyle="#6ab0e8";
+  ctx.beginPath();ctx.ellipse(8,-6,1.4,2.1,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(16,-6,1.4,2.1,0,0,7);ctx.fill();
+  ctx.fillStyle="#1a1208";
+  ctx.beginPath();ctx.ellipse(8.2,-6,0.65,1.5,0,0,7);ctx.fill();
+  ctx.beginPath();ctx.ellipse(16.2,-6,0.65,1.5,0,0,7);ctx.fill();
+  ctx.fillStyle="#fff";
+  ctx.beginPath();ctx.arc(7.3,-7.1,0.65,0,7);ctx.arc(15.3,-7.1,0.65,0,7);ctx.fill();
+
+  // Nase + Maul
+  ctx.fillStyle="#e87890";
+  ctx.beginPath();ctx.moveTo(11.2,-1.5);ctx.lineTo(13.8,-1.5);ctx.lineTo(12.5,0.5);ctx.fill();
+  ctx.strokeStyle="#5a3a22";ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(12.5,0.5);ctx.quadraticCurveTo(10.5,2.5,9,1.5);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(12.5,0.5);ctx.quadraticCurveTo(14.5,2.5,16,1.5);ctx.stroke();
+
+  // Wangen
+  ctx.fillStyle="#f4a8b866";
+  ctx.beginPath();ctx.ellipse(6,-1,3.5,2.5,0,0,7);ctx.ellipse(19,-1,3.5,2.5,0,0,7);ctx.fill();
+
+  ctx.restore();
+}
+function loop(t){
+  const dt=Math.min(.032,(t-(loop.last||t))/1000);loop.last=t;
+  update(dt);draw();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function showOverlay(title,text,button,fn){
+  document.getElementById("title").textContent=title;
+  document.getElementById("text").textContent=text;
+  document.getElementById("action").textContent=button;
+  document.getElementById("action").onclick=fn;
+  document.getElementById("overlay").style.display="flex";
+}
+function hideOverlay(){document.getElementById("overlay").style.display="none"}
+
+function hold(id,key){
+  const b=document.getElementById(id);
+  b.addEventListener("pointerdown",e=>{e.preventDefault();if(!inMenu)input[key]=true});
+  ["pointerup","pointercancel","pointerleave"].forEach(ev=>b.addEventListener(ev,()=>input[key]=false));
+}
+hold("left","left");hold("right","right");
+document.getElementById("jump").addEventListener("pointerdown",e=>{e.preventDefault();jump()});
+document.getElementById("menuBtn").addEventListener("click",()=>showMenu());
+document.getElementById("continueBtn").addEventListener("click",()=>startLevel(Math.min(currentUnlock(),50)));
+addEventListener("keydown",e=>{
+  if(inMenu)return;
+  if(e.key==="ArrowLeft"||e.key==="a")input.left=true;
+  if(e.key==="ArrowRight"||e.key==="d")input.right=true;
+  if(e.key==="ArrowUp"||e.key==="w"||e.key===" "){e.preventDefault();jump()}
+  if(e.key==="r"||e.key==="R")restart();
+  if(e.key==="Escape")showMenu();
+});
+addEventListener("keyup",e=>{
+  if(e.key==="ArrowLeft"||e.key==="a")input.left=false;
+  if(e.key==="ArrowRight"||e.key==="d")input.right=false;
+});
+
+showMenu();
+</script>
+</body>
+</html>
